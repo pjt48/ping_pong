@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Controller - มือถือ</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { font-family: sans-serif; background: #111; color: white; text-align: center; padding: 20px; user-select: none; }
+    #btnStart { background: #ff5722; color: white; padding: 18px 30px; font-size: 20px; border: none; border-radius: 10px; cursor: pointer; margin-top: 30px; width: 100%; }
+    .status { margin-top: 20px; font-size: 14px; color: #888; }
+    .visual-box { width: 100px; height: 140px; background: #333; margin: 30px auto; border-radius: 8px; border: 2px solid #555; }
+  </style>
+</head>
+<body>
+  <h2>🏓 Ping Pong Bat</h2>
+  <p>ถือมือถือในแนวตั้ง หันหน้าจอเข้าหาตัว</p>
+  <button id="btnStart">แตะเพื่อเปิดใช้งานไม้ตี</button>
+  
+  <div class="visual-box" id="batIndicator"></div>
+  <div class="status" id="status">รอการเชื่อมต่อ...</div>
+
+  <script>
+    const socket = io();
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomId = urlParams.get('room') || '1234';
+
+    let motionData = {
+      orientation: { alpha: 0, beta: 0, gamma: 0 },
+      acceleration: { x: 0, y: 0, z: 0 },
+      swingForce: 0
+    };
+
+    socket.emit('join-room', roomId, 'controller');
+    document.getElementById('status').innerText = `ห้อง: ${roomId} (พร้อมเชื่อมต่อ)`;
+
+    document.getElementById('btnStart').addEventListener('click', async () => {
+      // ขอ Permission สำหรับ iOS
+      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const oriPerm = await DeviceOrientationEvent.requestPermission();
+          const motPerm = await DeviceMotionEvent.requestPermission();
+          if (oriPerm !== 'granted' || motPerm !== 'granted') {
+            alert('จำเป็นต้องอนุญาตการเข้าถึง Motion Sensor เพื่อใช้เป็นไม้ตี');
+            return;
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
+      startSensors();
+      document.getElementById('btnStart').style.display = 'none';
+      document.getElementById('status').innerText = '🎮 พร้อมเหวี่ยงไม้แล้ว!';
+    });
+
+    function startSensors() {
+      // 1. ตรวจจับทิศทางการเอียง (Paddle Rotation)
+      window.addEventListener('deviceorientation', (e) => {
+        motionData.orientation = {
+          alpha: e.alpha || 0, // หันรอบแกน Z
+          beta: e.beta || 0,   // ก้ม-เงย (X)
+          gamma: e.gamma || 0  // ซ้าย-ขวา (Y)
+        };
+        // แสดงการหมุนคร่าวๆ บนจอมือถือ
+        document.getElementById('batIndicator').style.transform = `rotate(${-e.gamma}deg)`;
+      });
+
+      // 2. ตรวจจับแรงเหวี่ยง (Swing Acceleration)
+      window.addEventListener('devicemotion', (e) => {
+        const acc = e.acceleration || e.accelerationIncludingGravity;
+        if (acc) {
+          motionData.acceleration = {
+            x: acc.x || 0,
+            y: acc.y || 0,
+            z: acc.z || 0
+          };
+          // คำนวณขนาดแรงเหวี่ยงรวม (Magnitude)
+          motionData.swingForce = Math.sqrt(acc.x**2 + acc.y**2 + acc.z**2);
+        }
+      });
+
+      // Stream ข้อมูลไปยัง Server ทุกๆ 20ms (50Hz) เพื่อความลื่นไหล
+      setInterval(() => {
+        socket.emit('motion-data', { roomId, data: motionData });
+      }, 20);
+    }
+  </script>
+</body>
+</html>

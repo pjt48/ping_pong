@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Motion Ping Pong</title>
+  <style>
+    body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #1a1a1a; color: white; }
+    .card { background: #2a2a2a; padding: 25px; border-radius: 12px; text-align: center; width: 300px; }
+    input, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: none; font-size: 16px; box-sizing: border-box; }
+    button { background: #00bcd4; color: white; font-weight: bold; cursor: pointer; }
+    button.host { background: #4caf50; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Ping Pong Motion</h2>
+    <input type="text" id="roomId" placeholder="ระบุ Room Code (เช่น 1234)" value="1234">
+    <button class="host" onclick="enter('host')">เปิดเป็นหน้าจอ Host (PC)</button>
+    <button onclick="enter('controller')">เปิดเป็นจอยสติ๊ก (มือถือ)</button>
+  </div>
+
+  <script>
+    function enter(role) {
+      const room = document.getElementById('roomId').value.trim() || '1234';
+      window.location.href = `/${role}.html?room=${room}`;
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <title>Host Screen - 3D Ping Pong</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; }
+    #hud {
+      position: absolute; top: 15px; left: 15px; color: #fff; font-family: monospace;
+      background: rgba(0,0,0,0.6); padding: 10px 15px; border-radius: 8px; font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    Room: <span id="roomDisplay"></span> | Controller: <span id="conStatus" style="color: red;">Disconnected</span><br>
+    Score: <span id="score">0</span>
+  </div>
+
+  <script>
+    const socket = io();
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomId = urlParams.get('room') || '1234';
+    document.getElementById('roomDisplay').innerText = roomId;
+
+    socket.emit('join-room', roomId, 'host');
+
+    socket.on('player-status', (data) => {
+      const el = document.getElementById('conStatus');
+      if (data.status === 'connected') {
+        el.innerText = 'Connected';
+        el.style.color = '#4caf50';
+      } else {
+        el.innerText = 'Disconnected';
+        el.style.color = 'red';
+      }
+    });
+
+    // ---------------- Three.js Setup ----------------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a252f);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    // วางกล้องด้านหลังไม้ปิงปองมองไปทางเน็ต
+    camera.position.set(0, 3, 5);
+    camera.lookAt(0, 0, -2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const light = new THREE.DirectionalLight(0xffffff, 1);
+    light.position.set(5, 10, 5);
+    light.castShadow = true;
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0x777777));
+
+    // โต๊ะปิงปอง (ขนาดกว้าง x หนา x ยาว: 3 x 0.1 x 6 หน่วย)
+    const tableGeo = new THREE.BoxGeometry(3, 0.1, 6);
+    const tableMat = new THREE.MeshLambertMaterial({ color: 0x1e6091 });
+    const table = new THREE.Mesh(tableGeo, tableMat);
+    table.position.set(0, 0, 0);
+    table.receiveShadow = true;
+    scene.add(table);
+
+    // ตาข่าย (Net)
+    const netGeo = new THREE.BoxGeometry(3.2, 0.3, 0.05);
+    const netMat = new THREE.MeshBasicMaterial({ color: 0xeeeeee, wireframe: true });
+    const net = new THREE.Mesh(netGeo, netMat);
+    net.position.set(0, 0.2, 0);
+    scene.add(net);
+
+    // ไม้ปิงปอง (Paddle)
+    const paddleGroup = new THREE.Group();
+    const bladeGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.05, 32);
+    const bladeMat = new THREE.MeshLambertMaterial({ color: 0xd90429 });
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    blade.rotation.x = Math.PI / 2;
+    paddleGroup.add(blade);
+    paddleGroup.position.set(0, 0.5, 3);
+    scene.add(paddleGroup);
+
+    // ลูกปิงปอง
+    const ballGeo = new THREE.SphereGeometry(0.1, 16, 16);
+    const ballMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const ball = new THREE.Mesh(ballGeo, ballMat);
+    ball.castShadow = true;
+    scene.add(ball);
+
+    // ---------------- Physics Variables ----------------
+    let ballPos = new THREE.Vector3(0, 1.2, 2.6);
+    let ballVel = new THREE.Vector3(0, 0, 0);
+    const gravity = -9.8;
+    let score = 0;
+
+    let targetRot = new THREE.Euler();
+    let currentSwingForce = 0;
+
+    // รับ Motion จาก Controller
+    socket.on('motion-update', (data) => {
+      // แปลงค่า Gamma, Beta เป็นมุมหมุนของไม้
+      const pitch = THREE.MathUtils.degToRad((data.orientation.beta || 0) - 45); // ปรับ offset การจับ
+      const roll = THREE.MathUtils.degToRad(data.orientation.gamma || 0);
+      const yaw = THREE.MathUtils.degToRad(data.orientation.alpha || 0);
+
+      targetRot.set(pitch, -roll, 0);
+      currentSwingForce = data.swingForce || 0;
+
+      // เลื่อนตำแหน่งไม้ตามการเอียงเพื่อขยับซ้าย-ขวา
+      paddleGroup.position.x = THREE.MathUtils.lerp(paddleGroup.position.x, -data.orientation.gamma * 0.03, 0.2);
+    });
+
+    function resetBall(serveDirection = -1) {
+      ballPos.set(0, 1.2, serveDirection === 1 ? -2.5 : 2.5);
+      // เสิร์ฟหรือส่งลูกคืนมา
+      ballVel.set(
+        (Math.random() - 0.5) * 1.5,
+        2.5,
+        serveDirection * 4
+      );
+    }
+    resetBall();
+
+    // ---------------- Game Loop & Physics ----------------
+    const clock = new THREE.Clock();
+
+    function updatePhysics(dt) {
+      // คำนวณการตกตามแรงโน้มถ่วง
+      ballVel.y += gravity * dt;
+      ballPos.addScaledVector(ballVel, dt);
+
+      // 1. เด้งบนโต๊ะปิงปอง (Bounds: X [-1.5, 1.5], Z [-3, 3], Surface Y = 0.05)
+      if (Math.abs(ballPos.x) <= 1.5 && Math.abs(ballPos.z) <= 3) {
+        if (ballPos.y <= 0.15 && ballVel.y < 0) {
+          ballPos.y = 0.15;
+          ballVel.y = -ballVel.y * 0.85; // Damping เด้งคืน
+        }
+      }
+
+      // 2. ชนกับตาข่าย (Z = 0, Y < 0.35)
+      if (Math.abs(ballPos.z) < 0.1 && ballPos.y < 0.35 && Math.abs(ballPos.x) <= 1.6) {
+        ballVel.z = -ballVel.z * 0.3;
+      }
+
+      // 3. การตรวจจับการชน (Collision) ไม้ปิงปองกับลูกบอล
+      const distToPaddle = ballPos.distanceTo(paddleGroup.position);
+      if (distToPaddle < 0.45 && ballVel.z > 0) { // ลูกกำลังพุ่งเข้าหาไม้
+        // คำนวณแรงส่ง: ความเร็วพื้นฐาน + แรงเหวี่ยงจากมือถือ
+        const impulse = Math.max(currentSwingForce * 0.4, 4.0);
+        
+        // ทิศทางที่สะท้อนออกตามหน้าไม้
+        const forwardVector = new THREE.Vector3(0, 0, -1).applyEuler(paddleGroup.rotation);
+        
+        ballVel.x = forwardVector.x * impulse + (paddleGroup.position.x * 0.5);
+        ballVel.y = Math.abs(forwardVector.y * impulse) + 2.5; // ยกมุมขึ้นเล็กน้อยข้ามเน็ต
+        ballVel.z = -Math.abs(forwardVector.z * impulse) - 5;  // ส่งไปข้างหน้า
+
+        score++;
+        document.getElementById('score').innerText = score;
+      }
+
+      // 4. บอทฝั่งตรงข้ามตีกลับ (Auto Opponent AI Return)
+      if (ballPos.z < -2.8 && ballVel.z < 0) {
+        // เมื่อลูกไปถึงปลายโต๊ะอีกฝั่ง ให้เด้งกลับมาหาผู้เล่นอัตโนมัติ
+        ballVel.z = 4.5 + Math.random() * 2;
+        ballVel.y = 3.0;
+        ballVel.x = (paddleGroup.position.x - ballPos.x) * 0.8; // ส่งลูกเล็งกลับมาหาผู้เล่น
+      }
+
+      // 5. ลูกตกขอบโต๊ะ / หลุดจอ -> Reset
+      if (ballPos.y < -3 || Math.abs(ballPos.z) > 6 || Math.abs(ballPos.x) > 4) {
+        resetBall(-1);
+      }
+
+      ball.position.copy(ballPos);
+      paddleGroup.quaternion.slerp(new THREE.Quaternion().setFromEuler(targetRot), 0.25);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1);
+      updatePhysics(dt);
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
