@@ -7,13 +7,23 @@
   <script src="/socket.io/socket.io.js"></script>
   <style>
     body {
-      font-family: -apple-system, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #111;
       color: white;
       text-align: center;
       margin: 0;
       padding: 15px;
       user-select: none;
+    }
+    .banner {
+      background: #f39c12;
+      color: #000;
+      font-weight: bold;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 15px;
+      font-size: 15px;
+      box-shadow: 0 4px 10px rgba(243, 156, 18, 0.3);
     }
     .btn {
       padding: 15px;
@@ -24,16 +34,15 @@
       color: white;
       cursor: pointer;
     }
-    #btnPerm { background: #ff9800; width: 100%; margin-bottom: 15px; }
+    #btnPerm { background: #27ae60; width: 100%; margin-bottom: 15px; font-size: 20px; }
     .btn-start { background: #2ecc71; flex: 1; }
     .btn-end { background: #e74c3c; flex: 1; }
-    .btn-invert { background: #555; font-size: 13px; padding: 8px; margin-top: 10px; }
+    .btn-invert { background: #444; font-size: 13px; padding: 10px; margin-top: 15px; width: 100%; }
     .control-row { display: flex; gap: 10px; margin-top: 10px; }
     
-    /* กราฟิกไม้ปิงปองจำลองบนจอมือถือ */
     .paddle-container {
       width: 140px;
-      height: 180px;
+      height: 170px;
       margin: 20px auto;
       position: relative;
       border: 1px dashed #444;
@@ -47,7 +56,7 @@
       border-radius: 50% 50% 40% 40%;
       position: absolute;
       left: 26px;
-      top: 20px;
+      top: 15px;
       transition: transform 0.05s ease-out;
     }
     .paddle-handle {
@@ -59,13 +68,14 @@
       left: 28px;
       border-radius: 4px;
     }
-    .info-box { font-size: 13px; color: #888; margin-top: 10px; }
+    .info-box { font-size: 13px; color: #aaa; margin-top: 10px; }
   </style>
 </head>
 <body>
-  <h3>🏓 จอยสติ๊กไม้ปิงปอง</h3>
+  <!-- คำเตือนตามที่ต้องการ -->
+  <div class="banner">📱 ให้หันหน้าจอเข้าหาตัวตลอดการเล่น</div>
 
-  <button id="btnPerm" class="btn">แตะที่นี่เพื่อเปิด Sensor</button>
+  <button id="btnPerm" class="btn">แตะที่นี่เพื่อเริ่มเชื่อมต่อ Sensor</button>
 
   <div id="controls" style="display: none;">
     <div class="control-row">
@@ -73,16 +83,15 @@
       <button class="btn btn-end" onclick="sendAction('end')">⏹ END (เลิกเล่น)</button>
     </div>
 
-    <!-- กราฟิกจะขยับและเอียงตามมือจริง -->
     <div class="paddle-container">
       <div class="paddle-visual" id="paddle">
         <div class="paddle-handle"></div>
       </div>
     </div>
 
-    <button class="btn btn-invert" onclick="toggleInvert()">🔄 สลับทิศทาง ซ้าย/ขวา (ถ้าทิศกลับข้าง)</button>
+    <button class="btn btn-invert" onclick="toggleInvert()">🔄 สลับทิศทาง ซ้าย/ขวา (ถ้าโยกแล้วกลับด้าน)</button>
     
-    <div class="info-box" id="debugInfo">กำลังอ่านค่าเซนเซอร์...</div>
+    <div class="info-box" id="debugInfo">กำลังอ่านค่าองศา...</div>
   </div>
 
   <script>
@@ -92,9 +101,10 @@
 
     let isInverted = false;
     let motionData = {
-      gamma: 0,       // เอียงซ้าย-ขวา
-      beta: 0,        // ก้ม-เงย (ยกขึ้น-ลง)
-      swingForce: 0,  // แรงเหวี่ยง
+      gamma: 0,
+      beta: 0,
+      alpha: 0,
+      swingForce: 0,
       inverted: false
     };
 
@@ -107,7 +117,7 @@
     function toggleInvert() {
       isInverted = !isInverted;
       motionData.inverted = isInverted;
-      alert(isInverted ? 'กลับทิศทางแล้ว (Inverted)' : 'ทิศทางปกติ (Normal)');
+      alert(isInverted ? 'สลับทิศทางแล้ว (Inverted)' : 'ทิศทางปกติ (Normal)');
     }
 
     document.getElementById('btnPerm').addEventListener('click', async () => {
@@ -115,7 +125,7 @@
         try {
           const res = await DeviceOrientationEvent.requestPermission();
           if (res !== 'granted') {
-            alert('ต้องอนุญาตเซนเซอร์เพื่อควบคุมเกม');
+            alert('ต้องอนุญาตเซนเซอร์ก่อนเริ่มเล่น');
             return;
           }
         } catch (e) { console.error(e); }
@@ -128,19 +138,20 @@
 
     function startSensors() {
       window.addEventListener('deviceorientation', (e) => {
-        let g = e.gamma || 0; // -90 ถึง 90
-        let b = e.beta || 0;  // -180 ถึง 180
+        let g = e.gamma || 0;
+        let b = e.beta || 0;
+        let a = e.alpha || 0;
 
         motionData.gamma = g;
         motionData.beta = b;
+        motionData.alpha = a;
 
-        // ขยับกราฟิกในจอมือถือให้เอียงและขยับซ้าย-ขวาตรงกับมือจริง
         const rotDeg = Math.max(-50, Math.min(50, g));
         const paddleEl = document.getElementById('paddle');
-        paddleEl.style.transform = `rotate(${rotDeg}deg) translateX(${g * 0.4}px)`;
+        paddleEl.style.transform = `rotate(${rotDeg}deg) translateX(${g * 0.25}px)`;
 
         document.getElementById('debugInfo').innerText = 
-          `เอียงซ้ายขวา: ${Math.round(g)}° | ยกขึ้นลง: ${Math.round(b)}°`;
+          `เอียงซ้ายขวา: ${Math.round(g)}° | ก้มเงย: ${Math.round(b)}°`;
       });
 
       window.addEventListener('devicemotion', (e) => {
@@ -150,7 +161,6 @@
         }
       });
 
-      // สตรีมค่าไปยัง Server 50 ครั้ง/วินาที
       setInterval(() => {
         socket.emit('motion-data', { roomId, data: motionData });
       }, 20);

@@ -45,11 +45,11 @@
 
     // ---------------- Three.js Scene Setup ----------------
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1e272e);
+    scene.background = new THREE.Color(0x1a252f);
 
     const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.set(0, 2.8, 4.8);
-    camera.lookAt(0, 0.3, -1);
+    camera.position.set(0, 2.6, 4.6);
+    camera.lookAt(0, 0.2, -1);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -57,7 +57,7 @@
     document.body.appendChild(renderer.domElement);
 
     const light = new THREE.DirectionalLight(0xffffff, 1.2);
-    light.position.set(3, 8, 4);
+    light.position.set(4, 9, 4);
     light.castShadow = true;
     scene.add(light);
     scene.add(new THREE.AmbientLight(0x777777));
@@ -111,11 +111,10 @@
     resetToRest();
 
     function serveBall() {
-      ballPos.set((Math.random() - 0.5) * 1.2, 1.2, -2.5);
-      ballVel.set((Math.random() - 0.5) * 0.8, 2.6, 4.3);
+      ballPos.set((Math.random() - 0.5) * 1.0, 1.2, -2.5);
+      ballVel.set((Math.random() - 0.5) * 0.6, 2.6, 4.3);
     }
 
-    // จัดการคำสั่ง START / END
     socket.on('game-control', (action) => {
       const overlay = document.getElementById('gameOverlay');
       if (action === 'start') {
@@ -132,33 +131,35 @@
       }
     });
 
-    // รับค่าจากมือถือมาคุมตำแหน่งไม้
     socket.on('motion-update', (data) => {
-      const gamma = data.gamma || 0;
-      const beta = data.beta || 60;
+      let gamma = data.gamma || 0;
+      let beta = data.beta || 65;
       const directionFactor = data.inverted ? -1 : 1;
 
-      // 1. แกน X (ซ้าย-ขวา): โยกขวา -> gamma เป็นบวก -> ไม้เลื่อนไปทางขวา (+X)
-      const targetX = THREE.MathUtils.clamp((gamma * 0.04) * directionFactor, -1.8, 1.8);
-      paddleGroup.position.x = THREE.MathUtils.lerp(paddleGroup.position.x, targetX, 0.3);
+      // 1. ลดความไวแกน X (ลดเหลือ 0.018) + เพิ่ม Deadzone เล็กน้อย
+      if (Math.abs(gamma) < 2) gamma = 0;
+      const targetX = THREE.MathUtils.clamp((gamma * 0.018) * directionFactor, -1.6, 1.6);
+      paddleGroup.position.x = THREE.MathUtils.lerp(paddleGroup.position.x, targetX, 0.2);
 
-      // 2. แกน Y (ยกขึ้น-ลง):
-      // ท่าถือปกติ beta ~ 60-70° | ยกมือถือขึ้น/หงายขึ้น beta ลดลง -> ไม้ลอยสูงขึ้น (+Y)
-      // กดมือถือทิ่มลง beta เพิ่มขึ้น -> ไม้ต่ำลง (-Y)
+      // 2. แกน Y (ยกขึ้น-ลง)
       const neutralBeta = 65;
-      const heightDelta = (neutralBeta - beta) * 0.025;
-      const targetY = THREE.MathUtils.clamp(0.5 + heightDelta, 0.15, 1.8);
-      paddleGroup.position.y = THREE.MathUtils.lerp(paddleGroup.position.y, targetY, 0.3);
+      const heightDelta = (neutralBeta - beta) * 0.022;
+      const targetY = THREE.MathUtils.clamp(0.5 + heightDelta, 0.15, 1.7);
+      paddleGroup.position.y = THREE.MathUtils.lerp(paddleGroup.position.y, targetY, 0.2);
 
-      // 3. หมุนหน้าไม้ตามองศามือถือ
-      const pitch = THREE.MathUtils.degToRad(beta - neutralBeta);
-      const roll = THREE.MathUtils.degToRad(gamma * directionFactor);
-      targetRot.set(pitch, -roll, 0);
+      // 3. ปรับมิติการบิดหน้าไม้ (Realistic Wrist Dynamics)
+      // เมื่อโยกไม้ไปซ้าย (targetX < 0) ข้อมือจะเบี่ยงหน้าไม้ซีกซ้ายไปข้างหน้า (บิด Yaw ไปทางขวา)
+      // ช่วยให้ตีลูกปิงปองเฉียงตัดคอร์ทข้ามไปทางขวาได้สมจริง
+      const wristYaw = -targetX * 0.35; 
+      const pitch = THREE.MathUtils.degToRad((beta - neutralBeta) * 0.8);
+      const roll = THREE.MathUtils.degToRad((gamma * directionFactor) * 0.5);
+
+      targetRot.set(pitch, wristYaw - roll * 0.3, -roll);
 
       currentSwingForce = data.swingForce || 0;
     });
 
-    // ---------------- Loop อัปเดตฟิสิกส์ ----------------
+    // ---------------- Physics Loop ----------------
     const clock = new THREE.Clock();
 
     function updatePhysics(dt) {
@@ -178,15 +179,19 @@
         }
       }
 
-      // ชนไม้ปิงปอง
+      // ชนไม้ปิงปอง (คำนวณตามเวกเตอร์หน้าไม้จริง)
       const dist = ballPos.distanceTo(paddleGroup.position);
       if (dist < 0.45 && ballVel.z > 0) {
-        const impulse = Math.max(currentSwingForce * 0.4, 4.5);
-        const forwardVector = new THREE.Vector3(0, 0, -1).applyEuler(paddleGroup.rotation);
+        // หา Normal Vector ของหน้าไม้ปิงปองในขณะนั้น
+        const paddleNormal = new THREE.Vector3(0, 0, -1).applyQuaternion(paddleGroup.quaternion).normalize();
 
-        ballVel.x = forwardVector.x * impulse + (paddleGroup.position.x * 0.4);
-        ballVel.y = Math.abs(forwardVector.y * impulse) + 2.4; 
-        ballVel.z = -Math.abs(forwardVector.z * impulse) - 4.8;
+        const impulse = Math.max(currentSwingForce * 0.45, 5.0);
+
+        // คำนวณการสะท้อน: ทิศทางจะพุ่งไปตามที่หน้าไม้เอียงหันไป
+        // ถ้าเบี่ยงซีกซ้ายไปข้างหน้า (paddleNormal.x > 0) ลูกจะสะท้อนพุ่งไปทางขวา
+        ballVel.x = (paddleNormal.x * 4.5) + (paddleGroup.position.x * 0.3);
+        ballVel.y = Math.max(2.2, Math.abs(paddleNormal.y * impulse) + 2.0);
+        ballVel.z = -Math.abs(paddleNormal.z * impulse) - 4.5;
 
         score++;
         document.getElementById('score').innerText = score;
@@ -196,7 +201,7 @@
       if (ballPos.z < -2.8 && ballVel.z < 0) {
         ballVel.z = 4.2 + Math.random() * 1.5;
         ballVel.y = 3.0;
-        ballVel.x = (paddleGroup.position.x - ballPos.x) * 0.6;
+        ballVel.x = (paddleGroup.position.x - ballPos.x) * 0.55;
       }
 
       // ลูกหลุดขอบโต๊ะ -> เสิร์ฟใหม่
@@ -205,7 +210,7 @@
       }
 
       ball.position.copy(ballPos);
-      paddleGroup.quaternion.slerp(new THREE.Quaternion().setFromEuler(targetRot), 0.3);
+      paddleGroup.quaternion.slerp(new THREE.Quaternion().setFromEuler(targetRot), 0.25);
     }
 
     function animate() {
