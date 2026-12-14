@@ -5,9 +5,7 @@ const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: '*' }
-});
+const io = new Server(server, { cors: { origin: '*' } });
 
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -17,14 +15,14 @@ io.on('connection', (socket) => {
     socket.to(roomId).emit('player-status', { role, status: 'connected' });
   });
 
-  // ส่งข้อมูลเซนเซอร์
+  // ส่งข้อมูลเซนเซอร์ (แกน X, Y, การหมุน, แรงเหวี่ยง)
   socket.on('motion-data', ({ roomId, data }) => {
     socket.to(roomId).emit('motion-update', data);
   });
 
-  // ส่งคำสั่ง START / END ไปยัง Host
+  // คำสั่งเริ่ม (START) หรือ จบเกม (END)
   socket.on('game-control', ({ roomId, action }) => {
-    socket.to(roomId).emit('game-control', action);
+    io.to(roomId).emit('game-control', action);
   });
 
   socket.on('disconnecting', () => {

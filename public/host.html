@@ -11,19 +11,20 @@
       position: absolute; top: 15px; left: 15px; color: #fff;
       background: rgba(0,0,0,0.7); padding: 12px 18px; border-radius: 8px; font-size: 15px;
     }
-    #msg {
+    #gameOverlay {
       position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-      color: #f1c40f; font-size: 28px; font-weight: bold; text-align: center;
-      background: rgba(0,0,0,0.8); padding: 15px 30px; border-radius: 10px;
+      color: #f1c40f; font-size: 26px; font-weight: bold; text-align: center;
+      background: rgba(0,0,0,0.85); padding: 20px 40px; border-radius: 12px; border: 2px solid #f1c40f;
     }
   </style>
 </head>
 <body>
   <div id="hud">
-    Room: <span id="roomDisplay"></span> | Controller: <span id="conStatus" style="color:red">Disconnected</span><br>
-    Score: <span id="score">0</span>
+    ห้อง: <span id="roomDisplay"></span> | Controller: <span id="conStatus" style="color:red">Disconnected</span><br>
+    คะแนน: <span id="score">0</span>
   </div>
-  <div id="msg">รอผู้เล่นกด START ที่มือถือ...</div>
+
+  <div id="gameOverlay">กดปุ่ม ▶ START บนจอมือถือเพื่อเริ่มเล่น</div>
 
   <script>
     const socket = io();
@@ -40,22 +41,6 @@
       const el = document.getElementById('conStatus');
       el.innerText = data.status === 'connected' ? 'Connected' : 'Disconnected';
       el.style.color = data.status === 'connected' ? '#2ecc71' : 'red';
-    });
-
-    // รับคำสั่ง START / END จากมือถือ
-    socket.on('game-control', (action) => {
-      if (action === 'start') {
-        isPlaying = true;
-        document.getElementById('msg').style.display = 'none';
-        score = 0;
-        document.getElementById('score').innerText = score;
-        serveBall();
-      } else if (action === 'end') {
-        isPlaying = false;
-        document.getElementById('msg').innerText = 'เกมหยุดแล้ว (กด START เพื่อเล่นใหม่)';
-        document.getElementById('msg').style.display = 'block';
-        resetBallRestPosition();
-      }
     });
 
     // ---------------- Three.js Scene Setup ----------------
@@ -75,7 +60,7 @@
     light.position.set(3, 8, 4);
     light.castShadow = true;
     scene.add(light);
-    scene.add(new THREE.AmbientLight(0x666666));
+    scene.add(new THREE.AmbientLight(0x777777));
 
     // โต๊ะปิงปอง
     const table = new THREE.Mesh(
@@ -83,7 +68,6 @@
       new THREE.MeshLambertMaterial({ color: 0x0984e3 })
     );
     table.position.set(0, 0, 0);
-    table.receiveShadow = true;
     scene.add(table);
 
     // ตาข่าย
@@ -110,48 +94,66 @@
       new THREE.SphereGeometry(0.09, 16, 16),
       new THREE.MeshLambertMaterial({ color: 0xffffff })
     );
-    ball.castShadow = true;
     scene.add(ball);
 
-    // ---------------- Physics & Controller Logic ----------------
+    // ---------------- Physics & Controls ----------------
     let ballPos = new THREE.Vector3(0, 0.6, 2.2);
     let ballVel = new THREE.Vector3(0, 0, 0);
     const gravity = -9.8;
     let targetRot = new THREE.Euler();
     let currentSwingForce = 0;
 
-    function resetBallRestPosition() {
+    function resetToRest() {
       ballVel.set(0, 0, 0);
       ballPos.set(0, 0.6, 2.2);
       ball.position.copy(ballPos);
     }
-    resetBallRestPosition();
+    resetToRest();
 
     function serveBall() {
-      // ส่งลูกจากฝั่งตรงข้ามลอยมาหาผู้เล่น
       ballPos.set((Math.random() - 0.5) * 1.2, 1.2, -2.5);
-      ballVel.set((Math.random() - 0.5) * 0.8, 2.8, 4.2);
+      ballVel.set((Math.random() - 0.5) * 0.8, 2.6, 4.3);
     }
 
+    // จัดการคำสั่ง START / END
+    socket.on('game-control', (action) => {
+      const overlay = document.getElementById('gameOverlay');
+      if (action === 'start') {
+        isPlaying = true;
+        score = 0;
+        document.getElementById('score').innerText = score;
+        overlay.style.display = 'none';
+        serveBall();
+      } else if (action === 'end') {
+        isPlaying = false;
+        overlay.innerText = 'จบเกมแล้ว (กด START เพื่อเริ่มใหม่)';
+        overlay.style.display = 'block';
+        resetToRest();
+      }
+    });
+
+    // รับค่าจากมือถือมาคุมตำแหน่งไม้
     socket.on('motion-update', (data) => {
-      const gamma = data.orientation.gamma || 0; // เอียงซ้าย-ขวา
-      const beta = data.orientation.beta || 60;   // ก้ม-เงย
+      const gamma = data.gamma || 0;
+      const beta = data.beta || 60;
+      const directionFactor = data.inverted ? -1 : 1;
 
-      // 1. หมุนหน้าไม้ตามองศามือถือ
-      const pitch = THREE.MathUtils.degToRad(beta - 60);
-      const roll = THREE.MathUtils.degToRad(gamma);
+      // 1. แกน X (ซ้าย-ขวา): โยกขวา -> gamma เป็นบวก -> ไม้เลื่อนไปทางขวา (+X)
+      const targetX = THREE.MathUtils.clamp((gamma * 0.04) * directionFactor, -1.8, 1.8);
+      paddleGroup.position.x = THREE.MathUtils.lerp(paddleGroup.position.x, targetX, 0.3);
+
+      // 2. แกน Y (ยกขึ้น-ลง):
+      // ท่าถือปกติ beta ~ 60-70° | ยกมือถือขึ้น/หงายขึ้น beta ลดลง -> ไม้ลอยสูงขึ้น (+Y)
+      // กดมือถือทิ่มลง beta เพิ่มขึ้น -> ไม้ต่ำลง (-Y)
+      const neutralBeta = 65;
+      const heightDelta = (neutralBeta - beta) * 0.025;
+      const targetY = THREE.MathUtils.clamp(0.5 + heightDelta, 0.15, 1.8);
+      paddleGroup.position.y = THREE.MathUtils.lerp(paddleGroup.position.y, targetY, 0.3);
+
+      // 3. หมุนหน้าไม้ตามองศามือถือ
+      const pitch = THREE.MathUtils.degToRad(beta - neutralBeta);
+      const roll = THREE.MathUtils.degToRad(gamma * directionFactor);
       targetRot.set(pitch, -roll, 0);
-
-      // 2. ขยับแกน X (ซ้าย-ขวา): ค่า gamma เป็นบวกเมื่อเอียงขวา -> ไม้ขยับไปขวา (+)
-      const targetX = THREE.MathUtils.clamp(gamma * 0.035, -1.8, 1.8);
-      paddleGroup.position.x = THREE.MathUtils.lerp(paddleGroup.position.x, targetX, 0.25);
-
-      // 3. ขยับแกน Y (ยกขึ้น-ลง): 
-      // ท่าถือปกติ beta ~ 60-70 องศา | หงายมือถือขึ้น beta จะลดลง | ก้มมือถือลง beta จะเพิ่มขึ้น
-      const neutralBeta = 60;
-      const heightDelta = (neutralBeta - beta) * 0.02;
-      const targetY = THREE.MathUtils.clamp(0.5 + heightDelta, 0.15, 1.6);
-      paddleGroup.position.y = THREE.MathUtils.lerp(paddleGroup.position.y, targetY, 0.25);
 
       currentSwingForce = data.swingForce || 0;
     });
@@ -160,7 +162,10 @@
     const clock = new THREE.Clock();
 
     function updatePhysics(dt) {
-      if (!isPlaying) return;
+      if (!isPlaying) {
+        ball.position.copy(ballPos);
+        return;
+      }
 
       ballVel.y += gravity * dt;
       ballPos.addScaledVector(ballVel, dt);
@@ -173,31 +178,28 @@
         }
       }
 
-      // ตรวจสอบการชนกับไม้ปิงปอง (Collision)
+      // ชนไม้ปิงปอง
       const dist = ballPos.distanceTo(paddleGroup.position);
       if (dist < 0.45 && ballVel.z > 0) {
-        // คำนวณแรงส่ง: ความเร็วไม้ + แรงเหวี่ยงโทรศัพท์
         const impulse = Math.max(currentSwingForce * 0.4, 4.5);
-        
-        // ทิศทางสะท้อนตามหน้าไม้
         const forwardVector = new THREE.Vector3(0, 0, -1).applyEuler(paddleGroup.rotation);
 
         ballVel.x = forwardVector.x * impulse + (paddleGroup.position.x * 0.4);
         ballVel.y = Math.abs(forwardVector.y * impulse) + 2.4; 
-        ballVel.z = -Math.abs(forwardVector.z * impulse) - 4.8; // ส่งลูกไปข้างหน้าข้ามเน็ต
+        ballVel.z = -Math.abs(forwardVector.z * impulse) - 4.8;
 
         score++;
         document.getElementById('score').innerText = score;
       }
 
-      // บอทตีกลับเมื่อลูกไปถึงท้ายโต๊ะฝั่งตรงข้าม
+      // บอทตีกลับเมื่อลูกเลยไปอีกฝั่ง
       if (ballPos.z < -2.8 && ballVel.z < 0) {
         ballVel.z = 4.2 + Math.random() * 1.5;
         ballVel.y = 3.0;
         ballVel.x = (paddleGroup.position.x - ballPos.x) * 0.6;
       }
 
-      // ตกโต๊ะ / ลูกหลุดออกไป
+      // ลูกหลุดขอบโต๊ะ -> เสิร์ฟใหม่
       if (ballPos.y < -3 || Math.abs(ballPos.z) > 5.5) {
         serveBall();
       }

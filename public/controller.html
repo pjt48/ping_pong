@@ -7,91 +7,107 @@
   <script src="/socket.io/socket.io.js"></script>
   <style>
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #121212;
+      font-family: -apple-system, sans-serif;
+      background: #111;
       color: white;
       text-align: center;
-      padding: 20px;
       margin: 0;
+      padding: 15px;
       user-select: none;
-      touch-action: manipulation;
     }
     .btn {
-      padding: 16px 24px;
+      padding: 15px;
       font-size: 18px;
       font-weight: bold;
       border: none;
-      border-radius: 12px;
-      cursor: pointer;
-      margin: 8px;
+      border-radius: 10px;
       color: white;
-      box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+      cursor: pointer;
     }
-    #btnPerm { background: #ff9800; width: 90%; font-size: 20px; }
-    #btnStart { background: #2ecc71; flex: 1; }
-    #btnEnd { background: #e74c3c; flex: 1; }
-    .control-panel { display: none; margin-top: 15px; }
-    .btn-group { display: flex; gap: 10px; max-width: 320px; margin: 0 auto; }
+    #btnPerm { background: #ff9800; width: 100%; margin-bottom: 15px; }
+    .btn-start { background: #2ecc71; flex: 1; }
+    .btn-end { background: #e74c3c; flex: 1; }
+    .btn-invert { background: #555; font-size: 13px; padding: 8px; margin-top: 10px; }
+    .control-row { display: flex; gap: 10px; margin-top: 10px; }
     
-    /* Graphic ไม้ปิงปองจำลอง */
-    .paddle-visual {
-      width: 90px;
-      height: 120px;
-      background: #d63031;
-      margin: 30px auto;
-      border-radius: 50% 50% 40% 40%;
-      border: 4px solid #fff;
-      transition: transform 0.05s ease-out;
+    /* กราฟิกไม้ปิงปองจำลองบนจอมือถือ */
+    .paddle-container {
+      width: 140px;
+      height: 180px;
+      margin: 20px auto;
       position: relative;
+      border: 1px dashed #444;
+      border-radius: 10px;
+    }
+    .paddle-visual {
+      width: 80px;
+      height: 100px;
+      background: #e74c3c;
+      border: 4px solid #fff;
+      border-radius: 50% 50% 40% 40%;
+      position: absolute;
+      left: 26px;
+      top: 20px;
+      transition: transform 0.05s ease-out;
     }
     .paddle-handle {
-      width: 20px;
-      height: 45px;
-      background: #e17055;
+      width: 18px;
+      height: 40px;
+      background: #d35400;
       position: absolute;
-      bottom: -45px;
-      left: 35px;
+      bottom: -40px;
+      left: 28px;
       border-radius: 4px;
     }
-    .status { margin-top: 15px; font-size: 14px; color: #aaa; }
+    .info-box { font-size: 13px; color: #888; margin-top: 10px; }
   </style>
 </head>
 <body>
-  <h2>🏓 จอยสติ๊กไม้ปิงปอง</h2>
-  
-  <button id="btnPerm" class="btn">กดอนุญาตใช้งาน Sensor</button>
+  <h3>🏓 จอยสติ๊กไม้ปิงปอง</h3>
 
-  <div id="controlPanel" class="control-panel">
-    <div class="btn-group">
-      <button id="btnStart" class="btn" onclick="sendAction('start')">▶ START</button>
-      <button id="btnEnd" class="btn" onclick="sendAction('end')">⏹ END</button>
+  <button id="btnPerm" class="btn">แตะที่นี่เพื่อเปิด Sensor</button>
+
+  <div id="controls" style="display: none;">
+    <div class="control-row">
+      <button class="btn btn-start" onclick="sendAction('start')">▶ START (เสิร์ฟ)</button>
+      <button class="btn btn-end" onclick="sendAction('end')">⏹ END (เลิกเล่น)</button>
     </div>
 
-    <!-- กราฟิกไม้จำลองที่จะเอียงตามมือถือ -->
-    <div class="paddle-visual" id="paddleGraphic">
-      <div class="paddle-handle"></div>
+    <!-- กราฟิกจะขยับและเอียงตามมือจริง -->
+    <div class="paddle-container">
+      <div class="paddle-visual" id="paddle">
+        <div class="paddle-handle"></div>
+      </div>
     </div>
-    <div class="status" id="gameStatus">พร้อมเล่น! กด START เพื่อเสิร์ฟลูก</div>
+
+    <button class="btn btn-invert" onclick="toggleInvert()">🔄 สลับทิศทาง ซ้าย/ขวา (ถ้าทิศกลับข้าง)</button>
+    
+    <div class="info-box" id="debugInfo">กำลังอ่านค่าเซนเซอร์...</div>
   </div>
-
-  <div class="status" id="netStatus">กำลังเชื่อมต่อ Server...</div>
 
   <script>
     const socket = io();
     const urlParams = new URLSearchParams(window.location.search);
     const roomId = urlParams.get('room') || '1234';
 
+    let isInverted = false;
     let motionData = {
-      orientation: { alpha: 0, beta: 0, gamma: 0 },
-      swingForce: 0
+      gamma: 0,       // เอียงซ้าย-ขวา
+      beta: 0,        // ก้ม-เงย (ยกขึ้น-ลง)
+      swingForce: 0,  // แรงเหวี่ยง
+      inverted: false
     };
 
     socket.emit('join-room', roomId, 'controller');
-    document.getElementById('netStatus').innerText = `ห้อง: ${roomId}`;
 
     function sendAction(action) {
       socket.emit('game-control', { roomId, action });
-      document.getElementById('gameStatus').innerText = action === 'start' ? '🔥 กำลังเล่น!' : '⏸ หยุดเกมแล้ว';
+    }
+
+    function toggleInvert() {
+      isInverted = !isInverted;
+      motionData.inverted = isInverted;
+      alert(isInverted ? 'กลับทิศทางแล้ว (Inverted)' : 'ทิศทางปกติ (Normal)');
     }
 
     document.getElementById('btnPerm').addEventListener('click', async () => {
@@ -99,41 +115,42 @@
         try {
           const res = await DeviceOrientationEvent.requestPermission();
           if (res !== 'granted') {
-            alert('จำเป็นต้องอนุญาตเซนเซอร์เพื่อควบคุมไม้');
+            alert('ต้องอนุญาตเซนเซอร์เพื่อควบคุมเกม');
             return;
           }
-        } catch (e) {
-          console.error(e);
-        }
+        } catch (e) { console.error(e); }
       }
 
       startSensors();
       document.getElementById('btnPerm').style.display = 'none';
-      document.getElementById('controlPanel').style.display = 'block';
+      document.getElementById('controls').style.display = 'block';
     });
 
     function startSensors() {
       window.addEventListener('deviceorientation', (e) => {
-        motionData.orientation = {
-          alpha: e.alpha || 0,
-          beta: e.beta || 0,   // ก้ม-เงย (ควบคุมแกน Y ขึ้นลง)
-          gamma: e.gamma || 0  // เอียงซ้าย-ขวา (ควบคุมแกน X)
-        };
+        let g = e.gamma || 0; // -90 ถึง 90
+        let b = e.beta || 0;  // -180 ถึง 180
 
-        // กราฟิกเอียงตามมือ: เอียงขวา (gamma เป็นบวก) หมุนขวาตามจริง
-        const rot = Math.max(-60, Math.min(60, e.gamma || 0));
-        document.getElementById('paddleGraphic').style.transform = `rotate(${rot}deg)`;
+        motionData.gamma = g;
+        motionData.beta = b;
+
+        // ขยับกราฟิกในจอมือถือให้เอียงและขยับซ้าย-ขวาตรงกับมือจริง
+        const rotDeg = Math.max(-50, Math.min(50, g));
+        const paddleEl = document.getElementById('paddle');
+        paddleEl.style.transform = `rotate(${rotDeg}deg) translateX(${g * 0.4}px)`;
+
+        document.getElementById('debugInfo').innerText = 
+          `เอียงซ้ายขวา: ${Math.round(g)}° | ยกขึ้นลง: ${Math.round(b)}°`;
       });
 
       window.addEventListener('devicemotion', (e) => {
         const acc = e.acceleration || e.accelerationIncludingGravity;
         if (acc) {
-          // คำนวณแรงตบ/เหวี่ยง
-          motionData.swingForce = Math.sqrt((acc.x || 0)**2 + (acc.y || 0)**2 + (acc.z || 0)**2);
+          motionData.swingForce = Math.sqrt((acc.x||0)**2 + (acc.y||0)**2 + (acc.z||0)**2);
         }
       });
 
-      // สตรีมค่า 50 ครั้งต่อวินาที
+      // สตรีมค่าไปยัง Server 50 ครั้ง/วินาที
       setInterval(() => {
         socket.emit('motion-data', { roomId, data: motionData });
       }, 20);
