@@ -12,15 +12,19 @@ const io = new Server(server, {
 app.use(express.static(path.join(__dirname, 'public')));
 
 io.on('connection', (socket) => {
-  // เข้าร่วมห้องตาม Room ID (ทำให้เล่นหลายคู่พร้อมกันได้)
   socket.on('join-room', (roomId, role) => {
     socket.join(roomId);
     socket.to(roomId).emit('player-status', { role, status: 'connected' });
   });
 
-  // ส่งข้อมูลเซนเซอร์จาก Controller ไปยัง Host ในห้องเดียวกัน
+  // ส่งข้อมูลเซนเซอร์
   socket.on('motion-data', ({ roomId, data }) => {
     socket.to(roomId).emit('motion-update', data);
+  });
+
+  // ส่งคำสั่ง START / END ไปยัง Host
+  socket.on('game-control', ({ roomId, action }) => {
+    socket.to(roomId).emit('game-control', action);
   });
 
   socket.on('disconnecting', () => {

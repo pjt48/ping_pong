@@ -3,22 +3,78 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>Controller - มือถือ</title>
+  <title>Ping Pong Controller</title>
   <script src="/socket.io/socket.io.js"></script>
   <style>
-    body { font-family: sans-serif; background: #111; color: white; text-align: center; padding: 20px; user-select: none; }
-    #btnStart { background: #ff5722; color: white; padding: 18px 30px; font-size: 20px; border: none; border-radius: 10px; cursor: pointer; margin-top: 30px; width: 100%; }
-    .status { margin-top: 20px; font-size: 14px; color: #888; }
-    .visual-box { width: 100px; height: 140px; background: #333; margin: 30px auto; border-radius: 8px; border: 2px solid #555; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #121212;
+      color: white;
+      text-align: center;
+      padding: 20px;
+      margin: 0;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .btn {
+      padding: 16px 24px;
+      font-size: 18px;
+      font-weight: bold;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      margin: 8px;
+      color: white;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+    }
+    #btnPerm { background: #ff9800; width: 90%; font-size: 20px; }
+    #btnStart { background: #2ecc71; flex: 1; }
+    #btnEnd { background: #e74c3c; flex: 1; }
+    .control-panel { display: none; margin-top: 15px; }
+    .btn-group { display: flex; gap: 10px; max-width: 320px; margin: 0 auto; }
+    
+    /* Graphic ไม้ปิงปองจำลอง */
+    .paddle-visual {
+      width: 90px;
+      height: 120px;
+      background: #d63031;
+      margin: 30px auto;
+      border-radius: 50% 50% 40% 40%;
+      border: 4px solid #fff;
+      transition: transform 0.05s ease-out;
+      position: relative;
+    }
+    .paddle-handle {
+      width: 20px;
+      height: 45px;
+      background: #e17055;
+      position: absolute;
+      bottom: -45px;
+      left: 35px;
+      border-radius: 4px;
+    }
+    .status { margin-top: 15px; font-size: 14px; color: #aaa; }
   </style>
 </head>
 <body>
-  <h2>🏓 Ping Pong Bat</h2>
-  <p>ถือมือถือในแนวตั้ง หันหน้าจอเข้าหาตัว</p>
-  <button id="btnStart">แตะเพื่อเปิดใช้งานไม้ตี</button>
+  <h2>🏓 จอยสติ๊กไม้ปิงปอง</h2>
   
-  <div class="visual-box" id="batIndicator"></div>
-  <div class="status" id="status">รอการเชื่อมต่อ...</div>
+  <button id="btnPerm" class="btn">กดอนุญาตใช้งาน Sensor</button>
+
+  <div id="controlPanel" class="control-panel">
+    <div class="btn-group">
+      <button id="btnStart" class="btn" onclick="sendAction('start')">▶ START</button>
+      <button id="btnEnd" class="btn" onclick="sendAction('end')">⏹ END</button>
+    </div>
+
+    <!-- กราฟิกไม้จำลองที่จะเอียงตามมือถือ -->
+    <div class="paddle-visual" id="paddleGraphic">
+      <div class="paddle-handle"></div>
+    </div>
+    <div class="status" id="gameStatus">พร้อมเล่น! กด START เพื่อเสิร์ฟลูก</div>
+  </div>
+
+  <div class="status" id="netStatus">กำลังเชื่อมต่อ Server...</div>
 
   <script>
     const socket = io();
@@ -27,21 +83,23 @@
 
     let motionData = {
       orientation: { alpha: 0, beta: 0, gamma: 0 },
-      acceleration: { x: 0, y: 0, z: 0 },
       swingForce: 0
     };
 
     socket.emit('join-room', roomId, 'controller');
-    document.getElementById('status').innerText = `ห้อง: ${roomId} (พร้อมเชื่อมต่อ)`;
+    document.getElementById('netStatus').innerText = `ห้อง: ${roomId}`;
 
-    document.getElementById('btnStart').addEventListener('click', async () => {
-      // ขอ Permission สำหรับ iOS
+    function sendAction(action) {
+      socket.emit('game-control', { roomId, action });
+      document.getElementById('gameStatus').innerText = action === 'start' ? '🔥 กำลังเล่น!' : '⏸ หยุดเกมแล้ว';
+    }
+
+    document.getElementById('btnPerm').addEventListener('click', async () => {
       if (typeof DeviceOrientationEvent.requestPermission === 'function') {
         try {
-          const oriPerm = await DeviceOrientationEvent.requestPermission();
-          const motPerm = await DeviceMotionEvent.requestPermission();
-          if (oriPerm !== 'granted' || motPerm !== 'granted') {
-            alert('จำเป็นต้องอนุญาตการเข้าถึง Motion Sensor เพื่อใช้เป็นไม้ตี');
+          const res = await DeviceOrientationEvent.requestPermission();
+          if (res !== 'granted') {
+            alert('จำเป็นต้องอนุญาตเซนเซอร์เพื่อควบคุมไม้');
             return;
           }
         } catch (e) {
@@ -50,37 +108,32 @@
       }
 
       startSensors();
-      document.getElementById('btnStart').style.display = 'none';
-      document.getElementById('status').innerText = '🎮 พร้อมเหวี่ยงไม้แล้ว!';
+      document.getElementById('btnPerm').style.display = 'none';
+      document.getElementById('controlPanel').style.display = 'block';
     });
 
     function startSensors() {
-      // 1. ตรวจจับทิศทางการเอียง (Paddle Rotation)
       window.addEventListener('deviceorientation', (e) => {
         motionData.orientation = {
-          alpha: e.alpha || 0, // หันรอบแกน Z
-          beta: e.beta || 0,   // ก้ม-เงย (X)
-          gamma: e.gamma || 0  // ซ้าย-ขวา (Y)
+          alpha: e.alpha || 0,
+          beta: e.beta || 0,   // ก้ม-เงย (ควบคุมแกน Y ขึ้นลง)
+          gamma: e.gamma || 0  // เอียงซ้าย-ขวา (ควบคุมแกน X)
         };
-        // แสดงการหมุนคร่าวๆ บนจอมือถือ
-        document.getElementById('batIndicator').style.transform = `rotate(${-e.gamma}deg)`;
+
+        // กราฟิกเอียงตามมือ: เอียงขวา (gamma เป็นบวก) หมุนขวาตามจริง
+        const rot = Math.max(-60, Math.min(60, e.gamma || 0));
+        document.getElementById('paddleGraphic').style.transform = `rotate(${rot}deg)`;
       });
 
-      // 2. ตรวจจับแรงเหวี่ยง (Swing Acceleration)
       window.addEventListener('devicemotion', (e) => {
         const acc = e.acceleration || e.accelerationIncludingGravity;
         if (acc) {
-          motionData.acceleration = {
-            x: acc.x || 0,
-            y: acc.y || 0,
-            z: acc.z || 0
-          };
-          // คำนวณขนาดแรงเหวี่ยงรวม (Magnitude)
-          motionData.swingForce = Math.sqrt(acc.x**2 + acc.y**2 + acc.z**2);
+          // คำนวณแรงตบ/เหวี่ยง
+          motionData.swingForce = Math.sqrt((acc.x || 0)**2 + (acc.y || 0)**2 + (acc.z || 0)**2);
         }
       });
 
-      // Stream ข้อมูลไปยัง Server ทุกๆ 20ms (50Hz) เพื่อความลื่นไหล
+      // สตรีมค่า 50 ครั้งต่อวินาที
       setInterval(() => {
         socket.emit('motion-data', { roomId, data: motionData });
       }, 20);
