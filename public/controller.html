@@ -37,13 +37,12 @@
     #btnPerm { background: #27ae60; width: 100%; margin-bottom: 15px; font-size: 20px; }
     .btn-start { background: #2ecc71; flex: 1; }
     .btn-end { background: #e74c3c; flex: 1; }
-    .btn-invert { background: #444; font-size: 13px; padding: 10px; margin-top: 15px; width: 100%; }
     .control-row { display: flex; gap: 10px; margin-top: 10px; }
     
     .paddle-container {
       width: 140px;
       height: 170px;
-      margin: 20px auto;
+      margin: 25px auto;
       position: relative;
       border: 1px dashed #444;
       border-radius: 10px;
@@ -68,11 +67,11 @@
       left: 28px;
       border-radius: 4px;
     }
-    .info-box { font-size: 13px; color: #aaa; margin-top: 10px; }
+    .info-box { font-size: 13px; color: #888; margin-top: 15px; }
   </style>
 </head>
 <body>
-  <!-- คำเตือนตามที่ต้องการ -->
+  <!-- คำเตือนหันหน้าจอเข้าหาตัว -->
   <div class="banner">📱 ให้หันหน้าจอเข้าหาตัวตลอดการเล่น</div>
 
   <button id="btnPerm" class="btn">แตะที่นี่เพื่อเริ่มเชื่อมต่อ Sensor</button>
@@ -88,10 +87,8 @@
         <div class="paddle-handle"></div>
       </div>
     </div>
-
-    <button class="btn btn-invert" onclick="toggleInvert()">🔄 สลับทิศทาง ซ้าย/ขวา (ถ้าโยกแล้วกลับด้าน)</button>
     
-    <div class="info-box" id="debugInfo">กำลังอ่านค่าองศา...</div>
+    <div class="info-box" id="debugInfo">กำลังประมวลผลการเคลื่อนไหว...</div>
   </div>
 
   <script>
@@ -99,25 +96,17 @@
     const urlParams = new URLSearchParams(window.location.search);
     const roomId = urlParams.get('room') || '1234';
 
-    let isInverted = false;
     let motionData = {
       gamma: 0,
       beta: 0,
       alpha: 0,
-      swingForce: 0,
-      inverted: false
+      swingForce: 0
     };
 
     socket.emit('join-room', roomId, 'controller');
 
     function sendAction(action) {
       socket.emit('game-control', { roomId, action });
-    }
-
-    function toggleInvert() {
-      isInverted = !isInverted;
-      motionData.inverted = isInverted;
-      alert(isInverted ? 'สลับทิศทางแล้ว (Inverted)' : 'ทิศทางปกติ (Normal)');
     }
 
     document.getElementById('btnPerm').addEventListener('click', async () => {
@@ -138,20 +127,16 @@
 
     function startSensors() {
       window.addEventListener('deviceorientation', (e) => {
-        let g = e.gamma || 0;
-        let b = e.beta || 0;
-        let a = e.alpha || 0;
+        motionData.gamma = e.gamma || 0;
+        motionData.beta = e.beta || 0;
+        motionData.alpha = e.alpha || 0;
 
-        motionData.gamma = g;
-        motionData.beta = b;
-        motionData.alpha = a;
-
-        const rotDeg = Math.max(-50, Math.min(50, g));
+        const rotDeg = Math.max(-50, Math.min(50, motionData.gamma));
         const paddleEl = document.getElementById('paddle');
-        paddleEl.style.transform = `rotate(${rotDeg}deg) translateX(${g * 0.25}px)`;
+        paddleEl.style.transform = `rotate(${rotDeg}deg) translateX(${motionData.gamma * 0.25}px)`;
 
         document.getElementById('debugInfo').innerText = 
-          `เอียงซ้ายขวา: ${Math.round(g)}° | ก้มเงย: ${Math.round(b)}°`;
+          `เอียง: ${Math.round(motionData.gamma)}° | ยก/ก้ม: ${Math.round(motionData.beta)}°`;
       });
 
       window.addEventListener('devicemotion', (e) => {
